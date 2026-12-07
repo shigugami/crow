@@ -1,6 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-void main() => runApp(const CrowApp());
+const String crowSupabaseUrl = 'https://kvenhdsmxiothffoehlq.supabase.co';
+const String crowSupabasePublishableKey = 'sb_publishable_FeN8vtK-3nwnzqV2aoxbow_YR5GaS8Y';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Supabase.initialize(
+    url: crowSupabaseUrl,
+    publishableKey: crowSupabasePublishableKey,
+  );
+  runApp(const CrowApp());
+}
 
 class CrowApp extends StatefulWidget {
   const CrowApp({super.key});
@@ -39,7 +50,138 @@ class _CrowAppState extends State<CrowApp> {
         colorScheme: _scheme(Brightness.dark),
         scaffoldBackgroundColor: const Color(0xFF101010),
       ),
-      home: CrowShell(onThemeChanged: setTheme),
+      home: CrowAuthGate(onThemeChanged: setTheme),
+    );
+  }
+}
+
+
+class CrowAuthGate extends StatelessWidget {
+  const CrowAuthGate({super.key, required this.onThemeChanged});
+
+  final ValueChanged<ThemeMode> onThemeChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final client = Supabase.instance.client;
+    return StreamBuilder<AuthState>(
+      stream: client.auth.onAuthStateChange,
+      builder: (context, snapshot) {
+        final session = snapshot.data?.session ?? client.auth.currentSession;
+        if (session != null) {
+          return CrowShell(onThemeChanged: onThemeChanged);
+        }
+        return const CrowAuthPage();
+      },
+    );
+  }
+}
+
+class CrowAuthPage extends StatefulWidget {
+  const CrowAuthPage({super.key});
+
+  @override
+  State<CrowAuthPage> createState() => _CrowAuthPageState();
+}
+
+class _CrowAuthPageState extends State<CrowAuthPage> {
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  bool _isSignUp = false;
+  bool _busy = false;
+  String? _message;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final email = _email.text.trim();
+    final password = _password.text;
+    if (email.isEmpty || !email.contains('@')) {
+      setState(() => _message = 'Enter a valid email address.');
+      return;
+    }
+    if (password.length < 8) {
+      setState(() => _message = 'Use a password with at least 8 characters.');
+      return;
+    }
+    setState(() { _busy = true; _message = null; });
+    try {
+      if (_isSignUp) {
+        final response = await Supabase.instance.client.auth.signUp(
+          email: email,
+          password: password,
+        );
+        if (response.session == null && mounted) {
+          setState(() => _message = 'Account request received. Check your email for a confirmation link, then sign in.');
+        }
+      } else {
+        await Supabase.instance.client.auth.signInWithPassword(
+          email: email,
+          password: password,
+        );
+      }
+    } on AuthException catch (error) {
+      if (mounted) setState(() => _message = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _message = 'Could not connect. Check your internet and try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Icon(Icons.brightness_1, size: 42),
+                  const SizedBox(height: 12),
+                  const Text('CROW', textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900, letterSpacing: 2)),
+                  const SizedBox(height: 8),
+                  Text(_isSignUp ? 'Create your CROW account' : 'Sign in to CROW',
+                    textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 28),
+                  TextField(controller: _email, keyboardType: TextInputType.emailAddress,
+                    autocorrect: false, decoration: const InputDecoration(labelText: 'Email address', border: OutlineInputBorder())),
+                  const SizedBox(height: 14),
+                  TextField(controller: _password, obscureText: true,
+                    decoration: const InputDecoration(labelText: 'Password', border: OutlineInputBorder(), helperText: 'At least 8 characters')),
+                  if (_message != null) ...[
+                    const SizedBox(height: 12),
+                    Text(_message!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  ],
+                  const SizedBox(height: 18),
+                  FilledButton(
+                    onPressed: _busy ? null : _submit,
+                    child: _busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                      : Text(_isSignUp ? 'Create account' : 'Sign in'),
+                  ),
+                  TextButton(
+                    onPressed: _busy ? null : () => setState(() { _isSignUp = !_isSignUp; _message = null; }),
+                    child: Text(_isSignUp ? 'Already have an account? Sign in' : 'New to CROW? Create an account'),
+                  ),
+                  const SizedBox(height: 12),
+                  Text('CROW accounts are currently created with email and password. Phone registration will be added after phone verification is configured.',
+                    textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -346,7 +488,10 @@ class SettingsPage extends StatelessWidget {
     const ListTile(leading: Icon(Icons.shield_outlined), title: Text('Privacy and security'), subtitle: Text('Security controls and account protection.')),
     const ListTile(leading: Icon(Icons.notifications_outlined), title: Text('Notifications')),
     const ListTile(leading: Icon(Icons.help_outline), title: Text('Help and support')),
-    const ListTile(leading: Icon(Icons.info_outline), title: Text('About CROW · Version 0.1.0')),
+    ListTile(leading: const Icon(Icons.logout), title: const Text('Sign out'), onTap: () async {
+      await Supabase.instance.client.auth.signOut();
+    }),
+    const ListTile(leading: Icon(Icons.info_outline), title: Text('About CROW · Version 0.2.0')),
   ]);
 }
 
